@@ -30,7 +30,7 @@ class ProductColor extends Model
      */
     public function product()
     {
-        return $this->belongsTo(Product::class);
+        return $this->belongsTo(Product::class, 'product_id');
     }
 
     /**
@@ -38,23 +38,18 @@ class ProductColor extends Model
      */
     public function sizes()
     {
-        return $this->hasMany(ProductSize::class, 'product_color_id');
+        return $this->hasMany(ProductSize::class, 'product_color_id', 'id');
     }
 
     /**
-     * ✅ ADD THIS - Color Images relation
-     * If you're storing images as JSON in the 'images' column,
-     * you don't actually need a separate table.
-     * Instead, use an accessor to get images as array.
+     * Get images JSON as array
      */
     public function getImagesArrayAttribute()
     {
         if ($this->images) {
-            // If it's already an array (cast), return it
             if (is_array($this->images)) {
                 return $this->images;
             }
-            // If it's a JSON string, decode it
             $decoded = json_decode($this->images, true);
             return is_array($decoded) ? $decoded : [];
         }
@@ -62,23 +57,19 @@ class ProductColor extends Model
     }
 
     /**
-     * ✅ ADD THIS - Get all images including primary image
-     */
-   
-    /**
-     * ✅ ADD THIS - Get all image URLs
+     * Get all image URLs
      */
     public function getAllImageUrlsAttribute()
     {
         $urls = [];
         $allImages = $this->all_images_array;
-        
+
         foreach ($allImages as $image) {
             if (file_exists(public_path($image))) {
                 $urls[] = asset($image);
             }
         }
-        
+
         return $urls;
     }
 
@@ -90,18 +81,14 @@ class ProductColor extends Model
         if ($this->image && file_exists(public_path($this->image))) {
             return asset($this->image);
         }
-        
-        // Fallback to first image from array
+
         $imagesArray = $this->images_array;
         if (!empty($imagesArray[0]) && file_exists(public_path($imagesArray[0]))) {
             return asset($imagesArray[0]);
         }
-        
+
         return null;
     }
-
-    // ... rest of your existing methods ...
-
 
     /**
      * Get color image or default product image for display
@@ -111,11 +98,11 @@ class ProductColor extends Model
         if ($this->image_url) {
             return $this->image_url;
         }
-        
+
         if ($this->product && $this->product->image_url) {
             return $this->product->image_url;
         }
-        
+
         return asset('assets/images/no-image.png');
     }
 
@@ -125,13 +112,11 @@ class ProductColor extends Model
     public function getAllImagesArrayAttribute()
     {
         $allImages = [];
-        
-        // Add primary image if exists
+
         if ($this->image) {
             $allImages[] = $this->image;
         }
-        
-        // Add images from JSON array
+
         $imagesArray = [];
         if ($this->images) {
             if (is_string($this->images)) {
@@ -140,8 +125,7 @@ class ProductColor extends Model
                 $imagesArray = $this->images;
             }
         }
-        
-        // Also get from relation if exists
+
         if (method_exists($this, 'colorImages') && $this->relationLoaded('colorImages')) {
             foreach ($this->colorImages as $colorImage) {
                 if (!in_array($colorImage->image_path, $allImages)) {
@@ -149,16 +133,11 @@ class ProductColor extends Model
                 }
             }
         }
-        
-        $allImages = array_merge($allImages, $imagesArray);
-        
-        return array_unique($allImages);
-    }
 
-    /**
-     * Get all image URLs
-     */
-  
+        $allImages = array_merge($allImages, $imagesArray);
+
+        return array_values(array_unique($allImages));
+    }
 
     /**
      * Get images count
@@ -174,6 +153,38 @@ class ProductColor extends Model
     public function getHasMultipleImagesAttribute()
     {
         return $this->images_count > 1;
+    }
+
+    /**
+     * Get total stock across all sizes of this color
+     */
+    public function getTotalStockAttribute()
+    {
+        return (int) $this->sizes()->sum('stock');
+    }
+
+    /**
+     * Check if this color has any stock
+     */
+    public function getInStockAttribute()
+    {
+        return $this->total_stock > 0;
+    }
+
+    /**
+     * Count of available (active + in-stock) sizes
+     */
+    public function getAvailableSizesCountAttribute()
+    {
+        return $this->sizes()->active()->inStock()->count();
+    }
+
+    /**
+     * Count of total sizes for this color
+     */
+    public function getTotalSizesCountAttribute()
+    {
+        return $this->sizes()->count();
     }
 
     /**
@@ -203,11 +214,11 @@ class ProductColor extends Model
     {
         $min = $this->min_price;
         $max = $this->max_price;
-        
+
         if ($min == $max) {
             return '₹' . number_format($min, 2);
         }
-        
+
         return '₹' . number_format($min, 2) . ' - ₹' . number_format($max, 2);
     }
 
@@ -251,7 +262,7 @@ class ProductColor extends Model
         $total = $this->total_stock;
         $available = $this->available_sizes_count;
         $totalSizes = $this->total_sizes_count;
-        
+
         if ($total == 0) {
             return [
                 'text' => 'Out of Stock',
@@ -259,7 +270,7 @@ class ProductColor extends Model
                 'icon' => '❌'
             ];
         }
-        
+
         if ($total <= 5) {
             return [
                 'text' => 'Low Stock (' . $total . ' left)',
@@ -267,7 +278,7 @@ class ProductColor extends Model
                 'icon' => '⚠️'
             ];
         }
-        
+
         return [
             'text' => 'In Stock (' . $available . '/' . $totalSizes . ' sizes)',
             'class' => 'success',
@@ -295,12 +306,12 @@ class ProductColor extends Model
     {
         $images = $this->all_images_array;
         $images[] = $imagePath;
-        
+
         $this->update([
-            'images' => json_encode($images),
-            'image' => $this->image ?? $imagePath, // Set as primary if no primary exists
+            'images' => json_encode(array_values(array_unique($images))),
+            'image' => $this->image ?? $imagePath,
         ]);
-        
+
         return $this;
     }
 
@@ -310,20 +321,19 @@ class ProductColor extends Model
     public function removeImage($imagePath)
     {
         $images = $this->all_images_array;
-        $images = array_filter($images, function ($img) use ($imagePath) {
+        $images = array_values(array_filter($images, function ($img) use ($imagePath) {
             return $img !== $imagePath;
-        });
-        
-        // Delete file
+        }));
+
         if (file_exists(public_path($imagePath))) {
-            unlink(public_path($imagePath));
+            @unlink(public_path($imagePath));
         }
-        
+
         $this->update([
-            'images' => json_encode(array_values($images)),
+            'images' => json_encode($images),
             'image' => $this->image === $imagePath ? ($images[0] ?? null) : $this->image,
         ]);
-        
+
         return $this;
     }
 
@@ -357,14 +367,11 @@ class ProductColor extends Model
     {
         parent::boot();
 
-        // Clean up images when deleting color
         static::deleting(function ($color) {
-            // Delete primary image
             if ($color->image && file_exists(public_path($color->image))) {
-                unlink(public_path($color->image));
+                @unlink(public_path($color->image));
             }
-            
-            // Delete all images from JSON array
+
             $imagesArray = [];
             if ($color->images) {
                 if (is_string($color->images)) {
@@ -373,18 +380,17 @@ class ProductColor extends Model
                     $imagesArray = $color->images;
                 }
             }
-            
+
             foreach ($imagesArray as $image) {
                 if (file_exists(public_path($image))) {
-                    unlink(public_path($image));
+                    @unlink(public_path($image));
                 }
             }
-            
-            // Delete from product_color_images table if exists
+
             if (method_exists($color, 'colorImages')) {
                 foreach ($color->colorImages as $colorImage) {
                     if (file_exists(public_path($colorImage->image_path))) {
-                        unlink(public_path($colorImage->image_path));
+                        @unlink(public_path($colorImage->image_path));
                     }
                     $colorImage->delete();
                 }
